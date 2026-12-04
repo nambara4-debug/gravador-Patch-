@@ -1,1 +1,67 @@
+name: Compilar mpp
+on:
+  workflow_dispatch:
+  push:
+permissions:
+  contents: read
+  packages: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: MorpheApp/morphe-patches-template
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Criar o patch
+        run: |
+          rm -rf extensions patches/src/main/kotlin/app
+          mkdir -p patches/src/main/kotlin/app/gravador
+          cat > patches/src/main/kotlin/app/gravador/FixDatePatch.kt <<'KOTLIN'
+          package app.gravador
 
+          import app.morphe.patcher.patch.ApkFileType
+          import app.morphe.patcher.patch.AppTarget
+          import app.morphe.patcher.patch.Compatibility
+          import app.morphe.patcher.patch.resourcePatch
+          import org.w3c.dom.Element
+
+          // Xiaomi Gravador (com.android.soundrecorder) 7.8.9.9
+          // pt-PT: "dd-Mm-yyyy HH.mm" -> "dd-MM-yyyy HH.mm" (m = minutos, M = mês)
+          @Suppress("unused")
+          val fixRecorderDatePtPtPatch = resourcePatch(
+              name = "Corrigir dia da semana (pt-PT)",
+              description = "Corrige o formato de data errado em português de Portugal.",
+          ) {
+              compatibleWith(
+                  Compatibility(
+                      name = "Gravador",
+                      packageName = "com.android.soundrecorder",
+                      apkFileType = ApkFileType.APK,
+                      appIconColor = 0xFF3B30,
+                      targets = listOf(AppTarget(version = "7.8.9.9")),
+                  )
+              )
+
+              execute {
+                  document("res/values-pt-rPT/strings.xml").use { document ->
+                      val strings = document.getElementsByTagName("string")
+                      val target = (0 until strings.length)
+                          .map { strings.item(it) as Element }
+                          .first { it.getAttribute("name") == "year_month_day_hour_minute_format" }
+                      target.textContent = "dd-MM-yyyy HH.mm"
+                  }
+              }
+          }
+          KOTLIN
+      - name: Compilar
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./gradlew :patches:buildAndroid --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gravador-mpp
+          path: patches/build/libs/*.mpp
